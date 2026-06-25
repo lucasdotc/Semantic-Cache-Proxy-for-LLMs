@@ -1,0 +1,25 @@
+services:
+  redis:
+    image: redis/redis-stack:latest
+    ports: ["6379:6379", "8001:8001"]
+
+  proxy:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [.env]
+    environment:
+      REDIS_URL: redis://redis:6379   # reach Redis by its SERVICE NAME, not localhost
+    depends_on: [redis]
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports: ["9090:9090"]
+    volumes: ["./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+
+  grafana:
+    image: grafana/grafana:latest
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
