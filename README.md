@@ -305,14 +305,14 @@ The test suite covers prompt key derivation, message flattening, multimodal cont
 
 ## Project background
 
-Built as a learning project to deepen understanding of:
+This project showcases understanding of:
 - Semantic similarity and vector embeddings
 - Redis vector search (RedisVL)
 - FastAPI async patterns (lifespan, streaming responses, SSE)
 - Prometheus/Grafana observability
 - Docker multi-container orchestration
 
-The proxy is used in production with [FreeToBeKidz](https://github.com/lucasdotc/freetobekidz), a Telegram-based childcare assistant bot built with LangChain and the Anthropic API.
+The proxy is used in production with the [F2BK Bot](https://github.com/lucasdotc/F2BK-Bot), a Telegram-based childcare assistant bot built with LangChain and the Anthropic API.
 
 ---
 
