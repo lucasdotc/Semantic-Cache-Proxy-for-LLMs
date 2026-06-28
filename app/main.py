@@ -15,9 +15,23 @@ from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 UPSTREAM_URL = settings.upstream_url
 
+
+def _is_tool_request(body: dict) -> bool:
+    if "tools" in body or "tool_choice" in body or "functions" in body:
+        return True
+    for m in body.get("messages", []):
+        if m.get("role") == "tool":
+            return True
+        content = m.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") in ("tool_use", "tool_result"):
+                    return True
+    return False
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.http = httpx.AsyncClient(timeout=60)
+    app.state.http = httpx.AsyncClient(timeout=120)
     yield
     await app.state.http.aclose()
 
@@ -67,7 +81,18 @@ async def chat_completions(request: Request):
     body = await request.json()
     auth = request.headers.get("Authorization", "")
     model = body.get("model", "")
-    messages = body.get("messages",[])
+    messages = body.get("messages", [])
+
+    if _is_tool_request(body):
+        upstream = await app.state.http.post(
+            f"{UPSTREAM_URL}/chat/completions",
+            json=body,
+            headers={"Authorization": auth, "Content-Type": "application/json"},
+        )
+        metrics.cache_misses.inc()
+        metrics.request_seconds.labels(cache_status="skip").observe(time.perf_counter() - started)
+        return JSONResponse(upstream.json(), status_code=upstream.status_code, headers={"X-Cache": "SKIP"})
+
     prompt = message_to_text(messages, mode="full")
 
     hit = cache_service.check(prompt=prompt, model=model)
@@ -77,11 +102,10 @@ async def chat_completions(request: Request):
         raw = json.loads(hit["metadata"]["raw_response"])
         return JSONResponse(raw, headers={"X-Cache": "HIT"})
 
-
     upstream = await app.state.http.post(
-        f"{UPSTREAM_URL}/chat/completions", 
-        json=body, 
-        headers={"Authorization": auth, "Content-Type": "application/json"}
+        f"{UPSTREAM_URL}/chat/completions",
+        json=body,
+        headers={"Authorization": auth, "Content-Type": "application/json"},
     )
     payload = upstream.json()
 
@@ -90,7 +114,7 @@ async def chat_completions(request: Request):
         cache_service.store(prompt=prompt, model=model, response_text=text, raw_response=payload)
     metrics.cache_misses.inc()
     metrics.request_seconds.labels(cache_status="miss").observe(time.perf_counter() - started)
-    return JSONResponse(upstream.json(), status_code=upstream.status_code, headers={"X-Cache":"MISS"})
+    return JSONResponse(payload, status_code=upstream.status_code, headers={"X-Cache": "MISS"})
 
 @app.post("/v1/messages")
 async def anthropic_messages(request: Request):
@@ -103,6 +127,23 @@ async def anthropic_messages(request: Request):
 
     model = body.get("model", "")
     messages = body.get("messages", [])
+
+    if _is_tool_request(body):
+        upstream = await app.state.http.post(
+            "https://api.anthropic.com/v1/messages",
+            json=body,
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+            },
+        )
+        metrics.cache_misses.inc()
+        metrics.request_seconds.labels(cache_status="skip").observe(
+            time.perf_counter() - started)
+        return JSONResponse(upstream.json(), status_code=upstream.status_code,
+                            headers={"X-Cache": "SKIP"})
+
     prompt = message_to_text(messages, mode="full")
 
     hit = cache_service.check(prompt=prompt, model=model)
@@ -141,6 +182,10 @@ async def anthropic_messages(request: Request):
         time.perf_counter() - started)
     return JSONResponse(payload, status_code=upstream.status_code,
                         headers={"X-Cache": "MISS"})
+@app.post("/cache/flush")
+def cache_flush():
+    cache_service.flush()
+    return {"status": "flushed"}
 
 @app.get("/metrics")
 def prometheus_metrics():
